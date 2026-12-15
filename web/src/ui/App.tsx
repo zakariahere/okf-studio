@@ -115,17 +115,24 @@ function NewPage({ domainId, onClose }: { domainId: string; onClose(): void }) {
   const [description, setDescription] = useState('');
   const [type, setType] = useState(types.includes('Policy') ? 'Policy' : types[0] ?? 'Reference');
   const [folder, setFolder] = useState(folders[0] ?? '');
-  const path = `${folder ? `${folder}/` : ''}${slugify(title)}.md`;
+  // "__new" means the person types a kind or a folder the domain does not use yet.
+  const NEW = '__new';
+  const [newType, setNewType] = useState('');
+  const [newFolder, setNewFolder] = useState('');
+  const kind = type === NEW ? newType.trim() : type;
+  const dir = folder === NEW ? newFolder.split('/').map((part) => slugify(part)).filter(Boolean).join('/') : folder;
+  const path = `${dir ? `${dir}/` : ''}${slugify(title)}.md`;
   const exists = bundle?.paths.has(path) ?? false;
+  const ready = Boolean(title.trim()) && !exists && Boolean(kind) && (folder !== NEW || Boolean(dir));
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
-    if (!title.trim() || exists) return;
-    const meta: [string, unknown][] = [['type', type], ['title', title.trim()]];
+    if (!ready) return;
+    const meta: [string, unknown][] = [['type', kind], ['title', title.trim()]];
     if (description.trim()) meta.push(['description', description.trim()]);
     meta.push(['status', 'draft']);
     if (studio.actor) meta.push(['generated', { by: studio.actor, at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z') }]);
-    const content = `---\n${meta.map(([k, v]) => emitKey(k, v)).join('\n')}\n---\n\n${TEMPLATES[type] ?? 'Write what this page is about.\n'}`;
+    const content = `---\n${meta.map(([k, v]) => emitKey(k, v)).join('\n')}\n---\n\n${TEMPLATES[kind] ?? 'Write what this page is about.\n'}`;
     await studio.write(domainId, path, content);
     onClose();
     studio.go({ view: 'page', domainId, path, edit: true });
@@ -137,13 +144,13 @@ function NewPage({ domainId, onClose }: { domainId: string; onClose(): void }) {
         <Field label="Title"><input id="new-title" type="text" autoFocus required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Late payment fee" /></Field>
         <Field label="Summary" hint="One sentence."><input id="new-description" type="text" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
         <div className="form-grid">
-          <Field label="Kind of page"><select id="new-type" value={type} onChange={(e) => setType(e.target.value)}>{types.map((t) => <option key={t}>{t}</option>)}</select></Field>
-          <Field label="Folder"><select id="new-folder" value={folder} onChange={(e) => setFolder(e.target.value)}>{folders.map((f) => <option key={f}>{f}</option>)}<option value="">(top level)</option></select></Field>
+          <Field label="Kind of page"><select id="new-type" value={type} onChange={(e) => setType(e.target.value)}>{types.map((t) => <option key={t}>{t}</option>)}<option value={NEW}>New kind…</option></select>{type === NEW && <input id="new-type-name" type="text" autoFocus required value={newType} onChange={(e) => setNewType(e.target.value)} placeholder="Control, Dataset, Decision" aria-label="Name of the new kind" style={{ marginTop: 8 }} />}</Field>
+          <Field label="Folder"><select id="new-folder" value={folder} onChange={(e) => setFolder(e.target.value)}>{folders.map((f) => <option key={f}>{f}</option>)}<option value="">(top level)</option><option value={NEW}>New folder…</option></select>{folder === NEW && <input id="new-folder-name" type="text" autoFocus required value={newFolder} onChange={(e) => setNewFolder(e.target.value)} placeholder="decisions" aria-label="Name of the new folder" style={{ marginTop: 8 }} />}</Field>
         </div>
         <p className="small muted" style={{ margin: 0 }}>{exists ? 'A page with this name already exists in that folder.' : <>It starts as a draft, saved as <span className="mono">{path}</span>.</>}</p>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={!title.trim() || exists}>Create the draft</button>
+          <button type="submit" className="btn primary" disabled={!ready}>Create the draft</button>
         </div>
       </form>
     </Modal>
