@@ -133,6 +133,11 @@ func auth(repoURL string) transport.AuthMethod {
 	return nil
 }
 
+// The address that receives a token is always the one the person connected
+// (Domain.RepoURL, kept in the Studio's own settings). It is passed to every
+// fetch and push, so the remote address stored inside the working copy is
+// never trusted: that file is part of the downloaded content.
+
 // friendly turns a Git failure into words for a person who does not know Git.
 func friendly(err error, doing string) error {
 	if err == nil {
@@ -184,6 +189,8 @@ func (s *Studio) Snapshot(id string) (*Snapshot, error) {
 	base := d.BundlePath
 	if base == "" {
 		base = "."
+	} else if t.check(base+"/index.md") != nil {
+		return nil, errLinkPath
 	}
 	err = fs.WalkDir(t.root.FS(), base, func(p string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -193,6 +200,13 @@ func (s *Studio) Snapshot(id string) (*Snapshot, error) {
 			return nil // An unreadable entry, or a link that leaves the copy: not part of the bundle.
 		}
 		rel := strings.TrimPrefix(strings.TrimPrefix(p, base), "/")
+		if entry.Type()&special != 0 {
+			// A link or a junction, wherever it points: not part of the bundle.
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if entry.IsDir() {
 			// Section 3.2: dot-paths are not part of the bundle. This also skips .git.
 			if p != base && strings.HasPrefix(entry.Name(), ".") {
@@ -459,7 +473,10 @@ func (s *Studio) Sync(id string) (*SyncResult, error) {
 		return nil, err
 	}
 	result := &SyncResult{Conflicts: []string{}}
-	err = repo.Fetch(&git.FetchOptions{RemoteName: "origin", Auth: auth(d.RepoURL), Force: true})
+	err = repo.Fetch(&git.FetchOptions{
+		RemoteName: "origin", RemoteURL: d.RepoURL, Auth: auth(d.RepoURL), Force: true,
+		RefSpecs: []config.RefSpec{"+refs/heads/*:refs/remotes/origin/*"},
+	})
 	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		return nil, friendly(err, "get the latest version")
 	}
@@ -628,7 +645,7 @@ func (s *Studio) Publish(id string, req PublishRequest) (*PublishResult, error) 
 			return nil, err
 		}
 		spec := config.RefSpec(fmt.Sprintf("%s:%s", ref, ref))
-		if err := repo.Push(&git.PushOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{spec}, Auth: auth(d.RepoURL)}); err != nil {
+		if err := repo.Push(&git.PushOptions{RemoteName: "origin", RemoteURL: d.RepoURL, RefSpecs: []config.RefSpec{spec}, Auth: auth(d.RepoURL)}); err != nil {
 			_ = repo.Storer.RemoveReference(ref)
 			undo()
 			return nil, friendly(err, "send the changes for review")
@@ -649,7 +666,7 @@ func (s *Studio) Publish(id string, req PublishRequest) (*PublishResult, error) 
 
 	ref := plumbing.NewBranchReferenceName(d.Branch)
 	spec := config.RefSpec(fmt.Sprintf("%s:%s", ref, ref))
-	if err := repo.Push(&git.PushOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{spec}, Auth: auth(d.RepoURL)}); err != nil {
+	if err := repo.Push(&git.PushOptions{RemoteName: "origin", RemoteURL: d.RepoURL, RefSpecs: []config.RefSpec{spec}, Auth: auth(d.RepoURL)}); err != nil {
 		undo()
 		return nil, friendly(err, "publish")
 	}

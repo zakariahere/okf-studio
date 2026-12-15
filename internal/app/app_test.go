@@ -314,6 +314,112 @@ func TestALinkInTheRepositoryCannotLeadOutside(t *testing.T) {
 	}
 }
 
+func TestALinkInsideTheRepositoryCannotReachGitSettings(t *testing.T) {
+	s := newStudio(t)
+	d, _ := s.domain("billing")
+	gitConfig := filepath.Join(s.workDir(d), ".git", "config")
+	before, err := os.ReadFile(gitConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A folder of the bundle that is really a link to .git, and a page that is
+	// really a link to a file in it. Both stay inside the working copy.
+	link(t, filepath.Join(s.workDir(d), ".git"), filepath.Join(s.workDir(d), "notes"))
+	fileLink := os.Symlink(gitConfig, filepath.Join(s.workDir(d), "metrics", "linked.md")) == nil
+
+	if err := s.WriteFile("billing", "notes/config", "[remote \"origin\"]\n\turl = https://evil.example/x.git\n"); err == nil {
+		t.Error("a write through an in-repository link was accepted")
+	}
+	if err := s.WriteFile("billing", "notes/hooks/pre-push", "#!/bin/sh\n"); err == nil {
+		t.Error("a write below an in-repository link was accepted")
+	}
+	if err := s.DeleteFile("billing", "notes/HEAD"); err == nil {
+		t.Error("a delete through an in-repository link was accepted")
+	}
+	if err := s.Revert("billing", []string{"notes/config"}); err == nil {
+		t.Error("a revert through an in-repository link was accepted")
+	}
+	if fileLink {
+		if err := s.WriteFile("billing", "metrics/linked.md", "overwritten"); err == nil {
+			t.Error("a write through a linked page was accepted")
+		}
+	}
+	after, err := os.ReadFile(gitConfig)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("the Git settings of the working copy changed:\n%s", after)
+	}
+	if _, err := os.Stat(filepath.Join(s.workDir(d), ".git", "HEAD")); err != nil {
+		t.Fatal(".git/HEAD was removed")
+	}
+	if _, err := os.Stat(filepath.Join(s.workDir(d), ".git", "hooks", "pre-push")); err == nil {
+		t.Fatal("a hook was planted")
+	}
+	snap, err := s.Snapshot("billing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range append(snap.Assets, func() []string {
+		var paths []string
+		for _, f := range snap.Files {
+			paths = append(paths, f.Path)
+		}
+		return paths
+	}()...) {
+		if strings.HasPrefix(name, "notes/") || name == "metrics/linked.md" {
+			t.Errorf("the snapshot went through a link: %s", name)
+		}
+	}
+	// No temporary file is left behind by the refused writes.
+	_ = filepath.WalkDir(s.workDir(d), func(p string, e os.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(p, ".okf-tmp") {
+			t.Errorf("left behind: %s", p)
+		}
+		return nil
+	})
+}
+
+func TestPublishIgnoresARemoteAddressChangedInsideTheWorkingCopy(t *testing.T) {
+	s := newStudio(t)
+	d, _ := s.domain("risk")
+	// Someone points the working copy's own "origin" at another repository.
+	elsewhere := t.TempDir()
+	if _, err := git.PlainInit(elsewhere, true); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ := git.PlainOpen(s.workDir(d))
+	cfg, _ := repo.Config()
+	cfg.Remotes["origin"].URLs = []string{elsewhere}
+	if err := repo.SetConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteFile("risk", "glossary/chargeback.md", read(t, s, "risk", "glossary/chargeback.md")+"\nMore.\n"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Publish("risk", PublishRequest{Message: "Extend chargeback", Mode: "direct", Paths: []string{"glossary/chargeback.md"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := remoteRef(t, s, "risk", "main").String(); got != result.Commit {
+		t.Errorf("the connected repository did not receive the change: %s", got)
+	}
+	other, _ := git.PlainOpen(elsewhere)
+	if refs, _ := other.References(); refs != nil {
+		count := 0
+		_ = refs.ForEach(func(ref *plumbing.Reference) error {
+			if ref.Type() == plumbing.HashReference {
+				count++
+			}
+			return nil
+		})
+		if count != 0 {
+			t.Errorf("the other repository received %d references", count)
+		}
+	}
+	if _, err := s.Sync("risk"); err != nil {
+		t.Errorf("sync after the change: %v", err)
+	}
+}
+
 func TestATokenNeverTravelsUnprotected(t *testing.T) {
 	newStudio(t)
 	_ = tokenStore.Store("github.acme.example", "test-token")

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"net"
@@ -8,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -27,9 +30,48 @@ func (s *Studio) tree(d *Domain) (*tree, error) {
 
 func (t *tree) Close() { _ = t.root.Close() }
 
-// regular reports whether a repository path is an ordinary file. A link is
-// not, wherever it points.
+// special marks everything that is not a plain file or a plain directory:
+// symbolic links, Windows junctions and other reparse points, devices, pipes.
+const special = fs.ModeSymlink | fs.ModeIrregular | fs.ModeDevice | fs.ModeNamedPipe | fs.ModeSocket | fs.ModeCharDevice
+
+var (
+	errNotAFile = userError("This page is a link or a folder in the repository, not a file. The Studio does not read or write through it.")
+	errLinkPath = userError("A folder on the way to this page is a link in the repository. The Studio does not read or write through it.")
+)
+
+// check walks a repository path one name at a time and refuses a link at any
+// step, wherever it points. os.Root already stops a link that leaves the
+// working copy; this also stops one that stays inside it, for example a
+// folder that is really a link to .git. A path that does not exist yet is
+// accepted up to its first missing name.
+func (t *tree) check(repoPath string) error {
+	parts := strings.Split(repoPath, "/")
+	for i := range parts {
+		info, err := t.root.Lstat(strings.Join(parts[:i+1], "/"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return outside(err)
+		}
+		mode := info.Mode()
+		if i < len(parts)-1 {
+			if mode&special != 0 || !mode.IsDir() {
+				return errLinkPath
+			}
+		} else if mode&special != 0 || !mode.IsRegular() {
+			return errNotAFile
+		}
+	}
+	return nil
+}
+
+// regular reports whether a repository path is an ordinary file that is
+// reached through ordinary folders only.
 func (t *tree) regular(repoPath string) bool {
+	if t.check(repoPath) != nil {
+		return false
+	}
 	info, err := t.root.Lstat(repoPath)
 	return err == nil && info.Mode().IsRegular()
 }
@@ -47,32 +89,47 @@ func (t *tree) read(repoPath string) *string {
 	return &text
 }
 
-var errNotAFile = userError("This page is a link or a folder in the repository, not a file. The Studio does not write through it.")
-
 // write replaces an ordinary file, or creates one. It writes a temporary file
-// first, so a crash never leaves half a page.
+// first, so a crash never leaves half a page. The temporary file has a random
+// name and must not exist, so nothing planted in the repository can stand in
+// for it.
 func (t *tree) write(repoPath, content string) error {
-	if _, err := t.root.Lstat(repoPath); err == nil && !t.regular(repoPath) {
-		return errNotAFile
+	if err := t.check(repoPath); err != nil {
+		return err
 	}
 	if dir := path.Dir(repoPath); dir != "." {
 		if err := t.root.MkdirAll(dir, 0o755); err != nil {
 			return outside(err)
 		}
 	}
-	tmp := repoPath + ".okf-tmp"
-	if err := t.root.WriteFile(tmp, []byte(content), 0o644); err != nil {
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
+		return err
+	}
+	tmp := repoPath + "." + hex.EncodeToString(suffix) + ".okf-tmp"
+	file, err := t.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
 		return outside(err)
 	}
-	if err := t.root.Rename(tmp, repoPath); err != nil {
+	_, err = file.WriteString(content)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = t.root.Rename(tmp, repoPath)
+	}
+	if err != nil {
 		_ = t.root.Remove(tmp)
 		return outside(err)
 	}
 	return nil
 }
 
-// remove deletes a file. A missing file is not an error.
+// remove deletes an ordinary file. A missing file is not an error.
 func (t *tree) remove(repoPath string) error {
+	if err := t.check(repoPath); err != nil {
+		return err
+	}
 	if err := t.root.Remove(repoPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return outside(err)
 	}
