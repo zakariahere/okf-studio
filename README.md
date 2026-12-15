@@ -80,6 +80,8 @@ Design choices that matter in an enterprise:
 - **The working copy never changes branch.** A proposal is a commit that a new remote branch points to; the shared branch then moves back.
 - **Local only.** The server listens on `127.0.0.1`, on a random port, and each start makes a new secret that only the app's own window holds. Requests need that cookie, a custom header and a matching `Host`.
 - **Untrusted content stays inert.** Raw HTML in Markdown is escaped, `javascript:` and `data:` links are refused, and a strict Content Security Policy applies. `web/test/engine.test.ts` pins this.
+- **A repository stays in its folder.** A downloaded repository is someone else's content. Every read and write goes through an `os.Root`, so a link inside the repository (symbolic link or junction) cannot lead the Studio outside the working copy.
+- **Tokens travel over HTTPS only.** `http://` addresses are refused, and so is a redirect from HTTPS to HTTP.
 - **The person states who they are.** The Studio never takes an identity from the machine or from Git settings to sign a review.
 
 ## How this differs from a knowledge graph product

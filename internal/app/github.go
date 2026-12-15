@@ -29,7 +29,10 @@ type githubClient struct {
 // github.com, <host>/api/v3 for GitHub Enterprise Server.
 func apiBase(instance string) (api string, web string, err error) {
 	u, perr := url.Parse(strings.TrimSpace(instance))
-	if perr != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+	if perr == nil && u.Scheme == "http" && !secureURL(u) {
+		return "", "", userError(httpsOnly)
+	}
+	if perr != nil || !secureURL(u) {
 		return "", "", userError("Give the address of your GitHub, for example https://github.example.com")
 	}
 	web = u.Scheme + "://" + u.Host
@@ -124,7 +127,7 @@ func (s *Studio) Discover(instance, token string) ([]Candidate, error) {
 	if token == "" {
 		return nil, userError("An access token is needed to list your organizations.")
 	}
-	c := &githubClient{api: api, token: token, http: &http.Client{Timeout: 20 * time.Second}}
+	c := &githubClient{api: api, token: token, http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: refuseDowngrade}}
 
 	var orgs []struct {
 		Login string `json:"login"`

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -14,7 +15,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/epiclabs-io/diff3"
 	"github.com/go-git/go-git/v5"
@@ -31,6 +31,11 @@ func init() {
 	// A repository on the local disk is served by go-git's own Git server, so
 	// the Studio needs no git.exe on the machine, not even for the samples.
 	client.InstallProtocol("file", server.NewClient(server.DefaultLoader))
+	// A server must not be able to redirect a request that carries a token to
+	// an unprotected address.
+	guarded := githttp.NewClient(&http.Client{CheckRedirect: refuseDowngrade})
+	client.InstallProtocol("https", guarded)
+	client.InstallProtocol("http", guarded)
 }
 
 const maxTextFile = 2 << 20
@@ -89,20 +94,20 @@ type SyncResult struct {
 
 // ---- paths -----------------------------------------------------------------
 
-// bundleFile maps a bundle-relative path to a file on disk and to its path in
-// the repository. It refuses anything that would leave the bundle.
-func (s *Studio) bundleFile(d *Domain, rel string) (disk string, repoPath string, err error) {
+// bundleFile maps a bundle-relative path to its path in the repository. It
+// refuses anything that would leave the bundle by its name; the tree type
+// refuses what would leave it through a link.
+func bundleFile(d *Domain, rel string) (repoPath string, err error) {
 	clean := path.Clean("/" + strings.ReplaceAll(rel, "\\", "/"))[1:]
 	if clean == "" || clean == "." {
-		return "", "", userError("A file path is missing.")
+		return "", userError("A file path is missing.")
 	}
 	for _, segment := range strings.Split(clean, "/") {
 		if segment == ".." || strings.EqualFold(segment, ".git") || strings.ContainsAny(segment, `:*?"<>|`) {
-			return "", "", userError("This file path is not allowed.")
+			return "", userError("This file path is not allowed.")
 		}
 	}
-	repoPath = path.Join(d.BundlePath, clean)
-	return filepath.Join(s.workDir(d), filepath.FromSlash(repoPath)), repoPath, nil
+	return path.Join(d.BundlePath, clean), nil
 }
 
 func (s *Studio) open(d *Domain) (*git.Repository, *git.Worktree, error) {
@@ -119,7 +124,7 @@ func (s *Studio) open(d *Domain) (*git.Repository, *git.Worktree, error) {
 
 func auth(repoURL string) transport.AuthMethod {
 	u, err := url.Parse(repoURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+	if err != nil || !secureURL(u) {
 		return nil
 	}
 	if token := tokenStore.Load(u.Host); token != "" {
@@ -171,17 +176,27 @@ func (s *Studio) Snapshot(id string) (*Snapshot, error) {
 	if head, err := repo.Head(); err == nil {
 		snap.Head = head.Hash().String()
 	}
-	root := filepath.Join(s.workDir(d), filepath.FromSlash(d.BundlePath))
-	err = filepath.WalkDir(root, func(p string, entry fs.DirEntry, walkErr error) error {
+	t, err := s.tree(d)
+	if err != nil {
+		return nil, err
+	}
+	defer t.Close()
+	base := d.BundlePath
+	if base == "" {
+		base = "."
+	}
+	err = fs.WalkDir(t.root.FS(), base, func(p string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return walkErr
+			if p == base {
+				return walkErr
+			}
+			return nil // An unreadable entry, or a link that leaves the copy: not part of the bundle.
 		}
-		rel, _ := filepath.Rel(root, p)
-		rel = filepath.ToSlash(rel)
+		rel := strings.TrimPrefix(strings.TrimPrefix(p, base), "/")
 		if entry.IsDir() {
 			// Section 3.2: dot-paths are not part of the bundle. This also skips .git.
-			if rel != "." && strings.HasPrefix(entry.Name(), ".") {
-				return filepath.SkipDir
+			if p != base && strings.HasPrefix(entry.Name(), ".") {
+				return fs.SkipDir
 			}
 			return nil
 		}
@@ -189,15 +204,12 @@ func (s *Studio) Snapshot(id string) (*Snapshot, error) {
 			return nil
 		}
 		if strings.HasSuffix(entry.Name(), ".md") {
-			raw, err := os.ReadFile(p)
-			if err != nil || len(raw) > maxTextFile || !utf8.Valid(raw) {
-				snap.Assets = append(snap.Assets, rel)
+			if text := t.read(p); text != nil {
+				snap.Files = append(snap.Files, File{Path: rel, Content: *text})
 				return nil
 			}
-			snap.Files = append(snap.Files, File{Path: rel, Content: string(raw)})
-		} else {
-			snap.Assets = append(snap.Assets, rel)
 		}
+		snap.Assets = append(snap.Assets, rel)
 		return nil
 	})
 	return snap, err
@@ -227,18 +239,14 @@ func blob(commit *object.Commit, repoPath string) *string {
 	return &text
 }
 
-func readText(disk string) *string {
-	raw, err := os.ReadFile(disk)
-	if err != nil {
-		return nil
-	}
-	text := string(raw)
-	return &text
-}
-
 // changes lists the files of the bundle that differ from HEAD. The caller
 // holds the domain lock.
 func (s *Studio) changes(d *Domain, repo *git.Repository, wt *git.Worktree) ([]Change, error) {
+	t, err := s.tree(d)
+	if err != nil {
+		return nil, err
+	}
+	defer t.Close()
 	status, err := wt.Status()
 	if err != nil {
 		return nil, err
@@ -261,7 +269,7 @@ func (s *Studio) changes(d *Domain, repo *git.Repository, wt *git.Worktree) ([]C
 			continue
 		}
 		before := blob(commit, repoPath)
-		after := readText(filepath.Join(s.workDir(d), filepath.FromSlash(repoPath)))
+		after := t.read(repoPath)
 		switch {
 		case before == nil && after == nil:
 			continue
@@ -314,7 +322,7 @@ func (s *Studio) History(id, rel string) ([]Commit, error) {
 	}
 	options := &git.LogOptions{Order: git.LogOrderCommitterTime}
 	if rel != "" {
-		_, repoPath, err := s.bundleFile(d, rel)
+		repoPath, err := bundleFile(d, rel)
 		if err != nil {
 			return nil, err
 		}
@@ -351,18 +359,16 @@ func (s *Studio) WriteFile(id, rel, content string) error {
 		return err
 	}
 	defer s.lockDomain(id)()
-	disk, _, err := s.bundleFile(d, rel)
+	repoPath, err := bundleFile(d, rel)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(disk), 0o755); err != nil {
+	t, err := s.tree(d)
+	if err != nil {
 		return err
 	}
-	tmp := disk + ".okf-tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, disk)
+	defer t.Close()
+	return t.write(repoPath, content)
 }
 
 // DeleteFile removes one file of the bundle from the working copy.
@@ -372,30 +378,21 @@ func (s *Studio) DeleteFile(id, rel string) error {
 		return err
 	}
 	defer s.lockDomain(id)()
-	disk, _, err := s.bundleFile(d, rel)
+	repoPath, err := bundleFile(d, rel)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(disk); err != nil && !errors.Is(err, os.ErrNotExist) {
+	t, err := s.tree(d)
+	if err != nil {
 		return err
 	}
-	return nil
+	defer t.Close()
+	return t.remove(repoPath)
 }
 
 // restore puts a repository path back to its content in a commit.
-func (s *Studio) restore(d *Domain, commit *object.Commit, repoPath string) error {
-	disk := filepath.Join(s.workDir(d), filepath.FromSlash(repoPath))
-	before := blob(commit, repoPath)
-	if before == nil {
-		if err := os.Remove(disk); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(disk), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(disk, []byte(*before), 0o644)
+func restore(t *tree, commit *object.Commit, repoPath string) error {
+	return t.put(repoPath, blob(commit, repoPath))
 }
 
 // Revert discards the unpublished changes of some files.
@@ -410,12 +407,17 @@ func (s *Studio) Revert(id string, rels []string) error {
 		return err
 	}
 	commit, _ := headCommit(repo)
+	t, err := s.tree(d)
+	if err != nil {
+		return err
+	}
+	defer t.Close()
 	for _, rel := range rels {
-		_, repoPath, err := s.bundleFile(d, rel)
+		repoPath, err := bundleFile(d, rel)
 		if err != nil {
 			return err
 		}
-		if err := s.restore(d, commit, repoPath); err != nil {
+		if err := restore(t, commit, repoPath); err != nil {
 			return err
 		}
 	}
@@ -490,25 +492,19 @@ func (s *Studio) Sync(id string) (*SyncResult, error) {
 	if err := wt.Reset(&git.ResetOptions{Commit: remote.Hash(), Mode: git.HardReset}); err != nil {
 		return nil, friendly(err, "update the local copy")
 	}
+	t, err := s.tree(d)
+	if err != nil {
+		return nil, err
+	}
+	defer t.Close()
 	for _, change := range local {
-		disk, repoPath, err := s.bundleFile(d, change.Path)
+		repoPath, err := bundleFile(d, change.Path)
 		if err != nil {
 			return nil, err
 		}
 		theirs := blob(newCommit, repoPath)
 		same := func(a, b *string) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
-		write := func(text *string) error {
-			if text == nil {
-				if err := os.Remove(disk); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return err
-				}
-				return nil
-			}
-			if err := os.MkdirAll(filepath.Dir(disk), 0o755); err != nil {
-				return err
-			}
-			return os.WriteFile(disk, []byte(*text), 0o644)
-		}
+		write := func(text *string) error { return t.put(repoPath, text) }
 		switch {
 		case same(theirs, change.Before): // Only this person changed it.
 			err = write(change.After)
@@ -589,13 +585,18 @@ func (s *Studio) Publish(id string, req PublishRequest) (*PublishResult, error) 
 	if err != nil {
 		return nil, err
 	}
+	t, err := s.tree(d)
+	if err != nil {
+		return nil, err
+	}
+	defer t.Close()
 	repoPaths := make([]string, 0, len(req.Paths))
 	for _, rel := range req.Paths {
-		disk, repoPath, err := s.bundleFile(d, rel)
+		repoPath, err := bundleFile(d, rel)
 		if err != nil {
 			return nil, err
 		}
-		if _, statErr := os.Stat(disk); statErr == nil {
+		if t.regular(repoPath) {
 			_, err = wt.Add(repoPath)
 		} else if blob(previous, repoPath) != nil {
 			_, err = wt.Remove(repoPath)
@@ -637,7 +638,7 @@ func (s *Studio) Publish(id string, req PublishRequest) (*PublishResult, error) 
 			return nil, err
 		}
 		for _, repoPath := range repoPaths {
-			if err := s.restore(d, previous, repoPath); err != nil {
+			if err := restore(t, previous, repoPath); err != nil {
 				return nil, err
 			}
 		}
@@ -662,8 +663,13 @@ var okfVersionRE = regexp.MustCompile(`(?m)^okf_version\s*:`)
 // findBundle locates the bundle root in a working copy: the directory whose
 // index.md declares okf_version (section 8.1).
 func findBundle(root string) string {
-	declares := func(dir string) bool {
-		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(dir), "index.md"))
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return ""
+	}
+	defer dir.Close()
+	declares := func(candidate string) bool {
+		raw, err := dir.ReadFile(path.Join(candidate, "index.md"))
 		if err != nil || !bytes.HasPrefix(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), []byte("---")) {
 			return false
 		}
@@ -676,18 +682,16 @@ func findBundle(root string) string {
 		}
 	}
 	found := ""
-	_ = filepath.WalkDir(root, func(p string, entry fs.DirEntry, err error) error {
+	_ = fs.WalkDir(dir.FS(), ".", func(p string, entry fs.DirEntry, err error) error {
 		if err != nil || !entry.IsDir() {
 			return nil
 		}
-		rel, _ := filepath.Rel(root, p)
-		rel = filepath.ToSlash(rel)
-		if entry.Name() == ".git" || entry.Name() == "node_modules" || strings.Count(rel, "/") > 3 {
-			return filepath.SkipDir
+		if entry.Name() == ".git" || entry.Name() == "node_modules" || strings.Count(p, "/") > 3 {
+			return fs.SkipDir
 		}
-		if rel != "." && declares(rel) {
-			found = rel
-			return filepath.SkipAll
+		if p != "." && declares(p) {
+			found = p
+			return fs.SkipAll
 		}
 		return nil
 	})
@@ -701,7 +705,10 @@ func parseRepoURL(raw string) (host, org, repo, web string, err error) {
 		raw = fmt.Sprintf("https://%s/%s/%s", m[1], m[2], m[3])
 	}
 	u, perr := url.Parse(raw)
-	if perr != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if perr == nil && u.Scheme == "http" && !secureURL(u) {
+		return "", "", "", "", userError(httpsOnly)
+	}
+	if perr != nil || !secureURL(u) {
 		return "", "", "", "", userError("Give the web address of the repository, for example https://github.example.com/billing/knowledge")
 	}
 	parts := strings.Split(strings.Trim(strings.TrimSuffix(u.Path, ".git"), "/"), "/")
@@ -760,7 +767,7 @@ func (s *Studio) AddDomain(repoURL, name, token string) (*Domain, error) {
 	d := &Domain{ID: id, Name: name, Org: org, Repo: repo, RepoURL: cloneURL, WebURL: web, Branch: head.Name().Short(), Dir: dir}
 	d.BundlePath = findBundle(target)
 	if d.Name == "" {
-		d.Name = bundleTitle(filepath.Join(target, filepath.FromSlash(d.BundlePath)), org)
+		d.Name = bundleTitle(target, d.BundlePath, org)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -771,8 +778,13 @@ func (s *Studio) AddDomain(repoURL, name, token string) (*Domain, error) {
 	return d, s.save()
 }
 
-func bundleTitle(bundleDir, fallback string) string {
-	raw, err := os.ReadFile(filepath.Join(bundleDir, "index.md"))
+func bundleTitle(workDir, bundlePath, fallback string) string {
+	var raw []byte
+	dir, err := os.OpenRoot(workDir)
+	if err == nil {
+		raw, err = dir.ReadFile(path.Join(bundlePath, "index.md"))
+		dir.Close()
+	}
 	if err == nil {
 		if m := titleRE.FindSubmatch(raw); m != nil {
 			title := strings.TrimSpace(string(m[1]))

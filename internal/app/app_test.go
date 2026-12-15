@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,11 +42,11 @@ func newStudio(t *testing.T) *Studio {
 func read(t *testing.T, s *Studio, id, rel string) string {
 	t.Helper()
 	d, _ := s.domain(id)
-	disk, _, err := s.bundleFile(d, rel)
+	repoPath, err := bundleFile(d, rel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(disk)
+	raw, err := os.ReadFile(filepath.Join(s.workDir(d), filepath.FromSlash(repoPath)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,16 +247,105 @@ func TestSyncMergesAndReportsConflicts(t *testing.T) {
 
 func TestPathsCannotLeaveTheBundle(t *testing.T) {
 	s := newStudio(t)
-	for _, bad := range []string{"../outside.md", ".git/config", "a/../../b.md", "C:\\Windows\\x.md", ""} {
+	d, _ := s.domain("billing")
+	for _, bad := range []string{".git/config", "sub/.GIT/hooks/x", "C:\\Windows\\x.md", "a/b:stream.md", ""} {
 		if err := s.WriteFile("billing", bad, "x"); err == nil {
-			d, _ := s.domain("billing")
-			if disk, _, _ := s.bundleFile(d, bad); !strings.HasPrefix(disk, s.workDir(d)) {
-				t.Errorf("WriteFile(%q) wrote outside the bundle: %s", bad, disk)
-			}
+			t.Errorf("WriteFile(%q) was accepted", bad)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(s.dataDir, "workspaces", "demo", "billing", "outside.md")); err == nil {
-		t.Error("a file was written outside the working copy")
+	// ".." is folded before use, so these stay inside the bundle.
+	for _, folded := range []string{"../outside.md", "a/../../b.md"} {
+		repoPath, err := bundleFile(d, folded)
+		if err != nil || strings.Contains(repoPath, "..") {
+			t.Errorf("bundleFile(%q) = %q, %v", folded, repoPath, err)
+		}
+	}
+}
+
+// link makes name point at target: a symbolic link when the account may
+// create one, a directory junction otherwise (Windows needs no right for it).
+func link(t *testing.T, target, name string) {
+	t.Helper()
+	if os.Symlink(target, name) == nil {
+		return
+	}
+	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "mklink", "/J", name, target)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("this account can create neither a symbolic link nor a junction: %v %s", err, out)
+	}
+}
+
+func TestALinkInTheRepositoryCannotLeadOutside(t *testing.T) {
+	s := newStudio(t)
+	d, _ := s.domain("billing")
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.md")
+	if err := os.WriteFile(secret, []byte("---\ntype: Secret\n---\nprivate\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The repository holds a folder that is really a link to another place.
+	link(t, outside, filepath.Join(s.workDir(d), "escape"))
+
+	if err := s.WriteFile("billing", "escape/planted.md", "x"); err == nil {
+		t.Error("a write through the link was accepted")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "planted.md")); err == nil {
+		t.Fatal("a file was written outside the working copy")
+	}
+	if err := s.WriteFile("billing", "escape/secret.md", "overwritten"); err == nil {
+		t.Error("an overwrite through the link was accepted")
+	}
+	_ = s.DeleteFile("billing", "escape/secret.md")
+	_ = s.Revert("billing", []string{"escape/secret.md"})
+	if raw, err := os.ReadFile(secret); err != nil || !strings.Contains(string(raw), "private") {
+		t.Fatalf("the file outside the working copy was changed or removed: %q %v", raw, err)
+	}
+	snap, err := s.Snapshot("billing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range snap.Files {
+		if strings.Contains(f.Content, "private") || strings.HasPrefix(f.Path, "escape/") {
+			t.Errorf("the snapshot read through the link: %s", f.Path)
+		}
+	}
+	if len(snap.Files) != 19 {
+		t.Errorf("billing markdown files = %d, want 19", len(snap.Files))
+	}
+}
+
+func TestATokenNeverTravelsUnprotected(t *testing.T) {
+	newStudio(t)
+	_ = tokenStore.Store("github.acme.example", "test-token")
+	_ = tokenStore.Store("127.0.0.1:8080", "test-token")
+	if auth("https://github.acme.example/billing/knowledge.git") == nil {
+		t.Error("no token over HTTPS")
+	}
+	if auth("http://github.acme.example/billing/knowledge.git") != nil {
+		t.Error("the token would be sent over plain HTTP")
+	}
+	if auth("http://127.0.0.1:8080/x/y.git") == nil {
+		t.Error("this computer itself is allowed, for tests")
+	}
+	for _, address := range []string{"http://github.acme.example/billing/knowledge", "http://127.0.0.1.evil.example/a/b", "ftp://github.acme.example/a/b"} {
+		if _, _, _, _, err := parseRepoURL(address); err == nil {
+			t.Errorf("parseRepoURL(%q) was accepted", address)
+		}
+		if _, _, err := apiBase(address); err == nil {
+			t.Errorf("apiBase(%q) was accepted", address)
+		}
+	}
+	if _, _, _, web, err := parseRepoURL("git@github.acme.example:billing/knowledge.git"); err != nil || web != "https://github.acme.example/billing/knowledge" {
+		t.Errorf("an SSH address must become HTTPS: %q %v", web, err)
+	}
+	// A server that redirects a request with a token to plain HTTP is refused.
+	downgrade := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://github.acme.example/api/v3/user/orgs", http.StatusFound)
+	}))
+	defer downgrade.Close()
+	c := &githubClient{api: downgrade.URL, token: "test-token", http: &http.Client{CheckRedirect: refuseDowngrade}}
+	if status, err := c.get("/user/orgs", "", nil); err == nil {
+		t.Errorf("the downgrade redirect was followed: status %d", status)
 	}
 }
 
