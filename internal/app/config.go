@@ -11,7 +11,7 @@ import (
 )
 
 // Version of the desktop host.
-const Version = "0.1.0"
+const Version = "0.1.1"
 
 // Profile is the person who uses this copy of the Studio. The person states
 // it; the Studio never derives it from the machine or from Git settings.
