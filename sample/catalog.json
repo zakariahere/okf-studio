@@ -1,0 +1,25 @@
+{
+  "instance": "https://github.acme.example",
+  "domains": [
+    { "id": "billing", "name": "Billing", "org": "billing", "repo": "knowledge", "branch": "main", "owner": "team:finance-ops" },
+    { "id": "customer360", "name": "Customer 360", "org": "customer360", "repo": "knowledge", "branch": "main", "owner": "team:crm" },
+    { "id": "risk", "name": "Risk & Compliance", "org": "risk", "repo": "knowledge", "branch": "main", "owner": "team:risk-office" }
+  ],
+  "people": [
+    { "id": "claire.martin@acme.example", "name": "Claire Martin" },
+    { "id": "youssef.benali@acme.example", "name": "Youssef Benali" },
+    { "id": "ines.dubois@acme.example", "name": "Ines Dubois" },
+    { "id": "marc.weber@acme.example", "name": "Marc Weber" }
+  ],
+  "history": [
+    { "domain": "billing", "date": "2026-12-02T10:16:00Z", "author": "Youssef Benali", "email": "youssef.benali@acme.example", "message": "Churn rate: paused subscriptions no longer count as cancelled", "paths": ["metrics/churn-rate.md", "log.md"] },
+    { "domain": "billing", "date": "2026-11-28T17:12:00Z", "author": "Youssef Benali", "email": "youssef.benali@acme.example", "message": "Draft the refund policy", "paths": ["policies/refund-policy.md", "policies/index.md"] },
+    { "domain": "billing", "date": "2026-10-06T15:52:00Z", "author": "Claire Martin", "email": "claire.martin@acme.example", "message": "Review net revenue and revenue recognition", "paths": ["metrics/net-revenue.md", "policies/revenue-recognition.md", "computations/net-revenue-by-month.md"] },
+    { "domain": "billing", "date": "2026-06-30T11:10:00Z", "author": "Data Platform", "email": "data-platform@acme.example", "message": "Bootstrap the Billing knowledge base", "paths": [] },
+    { "domain": "customer360", "date": "2026-12-08T11:31:00Z", "author": "Ines Dubois", "email": "ines.dubois@acme.example", "message": "Propose the high-value customer segment", "paths": ["segments/high-value-customer.md"] },
+    { "domain": "customer360", "date": "2026-11-19T13:21:00Z", "author": "Ines Dubois", "email": "ines.dubois@acme.example", "message": "GDPR erasure: rewrite step 3 after the legal review", "paths": ["playbooks/gdpr-erasure-request.md", "log.md"] },
+    { "domain": "customer360", "date": "2026-07-08T10:25:00Z", "author": "Data Platform", "email": "data-platform@acme.example", "message": "Bootstrap the Customer 360 knowledge base", "paths": [] },
+    { "domain": "risk", "date": "2026-11-04T14:12:00Z", "author": "Marc Weber", "email": "marc.weber@acme.example", "message": "Review the refund control and the credit limit policy", "paths": ["controls/four-eyes-on-refunds.md", "policies/credit-limit-policy.md"] },
+    { "domain": "risk", "date": "2026-08-18T15:15:00Z", "author": "Data Platform", "email": "data-platform@acme.example", "message": "Bootstrap the Risk knowledge base", "paths": [] }
+  ]
+}

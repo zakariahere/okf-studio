@@ -1,0 +1,11 @@
+node_modules/
+web/dist/
+web/dist-artifact/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+/dist/
+*.exe
+okf-studio-data/
+.scala-build/
+.bsp/
+*.log
