@@ -21,7 +21,7 @@ import (
 type catalog struct {
 	Instance string `json:"instance"`
 	Domains  []struct {
-		ID, Name, Org, Repo, Branch, Owner string
+		ID, Name, Org, Repo, Branch, Owner, BundlePath, Kind string
 	} `json:"domains"`
 	People []struct {
 		ID, Name string
@@ -84,7 +84,8 @@ func (s *Studio) CreateDemo() error {
 			if err != nil {
 				return err
 			}
-			rel := strings.TrimPrefix(p, root+"/")
+			// A technical bundle sits in a folder of its service's repository.
+			rel := path.Join(entry.BundlePath, strings.TrimPrefix(p, root+"/"))
 			target := filepath.Join(workDir, filepath.FromSlash(rel))
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
@@ -94,6 +95,23 @@ func (s *Studio) CreateDemo() error {
 		})
 		if err != nil {
 			return err
+		}
+
+		if entry.BundlePath != "" {
+			// Stand-ins for the code that such a repository is really about.
+			for name, text := range map[string]string{
+				"README.md":       "# " + entry.Repo + "\n\nThe code of the " + entry.Name + " service. What it knows about itself is in `" + entry.BundlePath + "/`.\n",
+				"src/main.go.txt": "// The service code would be here.\n",
+			} {
+				target := filepath.Join(workDir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(target, []byte(text), 0o644); err != nil {
+					return err
+				}
+				files = append(files, name)
+			}
 		}
 
 		// Replay the catalog history, oldest first, so pages have a real past:
@@ -116,7 +134,7 @@ func (s *Studio) CreateDemo() error {
 		for _, st := range steps[1:] {
 			for _, p := range st.paths {
 				if p != "log.md" && !strings.HasSuffix(p, "index.md") {
-					later[p] = true
+					later[path.Join(entry.BundlePath, p)] = true
 				}
 			}
 		}
@@ -133,6 +151,7 @@ func (s *Studio) CreateDemo() error {
 				}
 			} else {
 				for _, p := range st.paths {
+					p = path.Join(entry.BundlePath, p)
 					if later[p] && !added[p] {
 						if _, err := wt.Add(p); err != nil {
 							return err
@@ -158,7 +177,7 @@ func (s *Studio) CreateDemo() error {
 		s.mu.Lock()
 		s.cfg.Domains = append(s.cfg.Domains, &Domain{
 			ID: entry.ID, Name: entry.Name, Org: entry.Org, Repo: entry.Repo, RepoURL: remoteDir,
-			WebURL: cat.Instance + "/" + entry.Org + "/" + entry.Repo, Branch: entry.Branch, Owner: entry.Owner, Dir: dir,
+			WebURL: cat.Instance + "/" + entry.Org + "/" + entry.Repo, Branch: entry.Branch, Owner: entry.Owner, Dir: dir, BundlePath: entry.BundlePath, Kind: entry.Kind,
 		})
 		if s.cfg.People == nil {
 			s.cfg.People = map[string]string{}

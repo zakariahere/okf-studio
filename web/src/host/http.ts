@@ -34,6 +34,7 @@ export function createHttpHost(): Host {
     domains: () => call<DomainInfo[]>('GET', '/domains'),
     addDomain: (request) => call<DomainInfo>('POST', '/domains', request),
     removeDomain: (id) => call<void>('DELETE', d(id)),
+    setDomainKind: (id, kind) => call<void>('PUT', d(id), { kind }),
     discover: (request) => call<Candidate[]>('POST', '/discover', request),
     createDemo: () => call<void>('POST', '/demo'),
     snapshot: (id) => call<Snapshot>('GET', `${d(id)}/snapshot`),

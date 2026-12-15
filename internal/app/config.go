@@ -11,7 +11,7 @@ import (
 )
 
 // Version of the desktop host.
-const Version = "0.1.1"
+const Version = "0.2.0"
 
 // Profile is the person who uses this copy of the Studio. The person states
 // it; the Studio never derives it from the machine or from Git settings.
@@ -32,6 +32,9 @@ type Domain struct {
 	Branch     string `json:"branch"`
 	Owner      string `json:"owner,omitempty"`
 	BundlePath string `json:"bundlePath,omitempty"`
+	// Kind is "functional" (business knowledge) or "technical" (kept with the
+	// code of a service). Empty means: not chosen by the person, see kindOf.
+	Kind string `json:"kind,omitempty"`
 	// Dir is the working copy, relative to the data directory.
 	Dir string `json:"dir"`
 }
@@ -149,3 +152,37 @@ type osTokens struct{}
 
 func (osTokens) Store(host, token string) error { return storeToken(host, token) }
 func (osTokens) Load(host string) string        { return loadToken(host) }
+
+const (
+	kindFunctional = "functional"
+	kindTechnical  = "technical"
+)
+
+// kindOf says whether a bundle holds business knowledge or the technical
+// knowledge of one service. A bundle that sits in a folder of a repository
+// (usually .okf, beside the code) is technical unless the person said otherwise.
+func kindOf(d *Domain) string {
+	if d.Kind == kindFunctional || d.Kind == kindTechnical {
+		return d.Kind
+	}
+	if d.BundlePath != "" {
+		return kindTechnical
+	}
+	return kindFunctional
+}
+
+// SetKind records the person's choice of kind for a bundle.
+func (s *Studio) SetKind(id, kind string) error {
+	if kind != kindFunctional && kind != kindTechnical {
+		return userError("Choose business knowledge or technical knowledge.")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.cfg.Domains {
+		if d.ID == id {
+			d.Kind = kind
+			return s.save()
+		}
+	}
+	return userError("This domain is not connected.")
+}

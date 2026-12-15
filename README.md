@@ -27,8 +27,9 @@ Trust is never stored: it is derived from the file on every read, by a TypeScrip
 
 At many companies each business domain ("application") owns a GitHub organization, all on one GitHub Enterprise instance. OKF Studio is built for that:
 
-- **Discovery**: give the instance address and a token. The Studio lists your organizations and finds the repositories that hold an OKF bundle.
+- **Discovery**: give the instance address and a token. The Studio lists your organizations and finds the repositories that hold an OKF bundle: the knowledge base of each domain, and every service with a `.okf/` folder.
 - **Access control is GitHub's**: you see the domains your token can read, and can publish where you can push. There is no second permission system to administer.
+- **Business and technical knowledge, side by side.** A domain has one repository of business knowledge, kept by its owners in the Studio, and any number of services that keep their own knowledge beside their code in `.okf/`. The Studio groups them by organization. Review figures count the business knowledge only; service pages stay readable and linkable.
 - **Cross-domain links** are plain repository URLs, which the OKF spec already allows. The Studio resolves them to pages of the other connected domains.
 - **One health view** over every domain: reviewed, overdue, never reviewed, problems, unpublished.
 - **Shared vocabulary**: when two domains define the same term differently ("Active customer": 30 days in Billing, 90 days in Customer 360), the Studio shows both and says which one OKF's own precedence rules prefer: current status, then a person's review, then freshness.
@@ -37,7 +38,7 @@ At many companies each business domain ("application") owns a GitHub organizatio
 
 1. Build `okf-studio.exe` with the command below.
 2. Double-click it. No installer, no admin rights, no Git needed.
-3. **Domains and profile → Create three sample domains.** This creates three real Git repositories on your disk (Billing, Customer 360, Risk & Compliance), each with its own "server", so reviewing, publishing and syncing all work offline.
+3. **Domains and profile → Create the sample domains.** This creates four real Git repositories on your disk (the knowledge bases of Billing, Customer 360 and Risk & Compliance, plus the Invoice API service of Billing), each with its own "server", so reviewing, publishing and syncing all work offline.
 4. Open *Billing → Churn rate → Confirm it is correct*, then *Changes → Publish now*.
 
 Everything the app stores lives in `okf-studio-data\` beside the executable. Delete the folder and the app is gone. Access tokens are the exception: they go to the Windows Credential Manager, never to disk.
@@ -68,7 +69,7 @@ web/                 The whole product: OKF engine + interface (TypeScript, Reac
 cmd/okf-studio/      main: start the local server, open the window
 internal/app/        the desktop host: files, Git, credentials, GitHub discovery
 internal/webui/      the built interface, embedded into the executable
-sample/              three OKF v0.3 bundles used by the demo and the tests
+sample/              OKF v0.3 bundles (three domains, one service) used by the demo and the tests
 ```
 
 **One interface, two hosts.** All OKF logic runs in the interface, behind a small `Host` interface (read files, write a file, publish, sync). `HttpHost` talks to the Go process in the executable; `DemoHost` keeps everything in memory, so the same application runs as a single HTML page for demos. The Go side knows nothing about OKF beyond finding the bundle root.

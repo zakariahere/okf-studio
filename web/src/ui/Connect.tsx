@@ -1,10 +1,10 @@
 // Who you are, and which domains this Studio follows.
 
-import { Building2, Check, FolderGit2, KeyRound, Plus, Radar, Sparkles, Trash2 } from 'lucide-react';
+import { Boxes, Building2, Check, FolderGit2, KeyRound, Plus, Radar, Sparkles, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import type { Candidate } from '../host/types';
+import type { BundleKind, Candidate } from '../host/types';
 import { Empty, Field } from './parts';
-import { useStudio } from './store';
+import { groupByOrg, isTechnical, useStudio } from './store';
 
 export function Connect() {
   const studio = useStudio();
@@ -49,21 +49,25 @@ export function Connect() {
         </form>
 
         <div className="card">
-          <span className="label">Connected domains ({studio.domains.length})</span>
+          <span className="label">Connected ({studio.domains.length})</span>
           {studio.domains.length === 0 && <Empty title="None yet">Find them on your GitHub below, or try the sample.</Empty>}
-          {studio.domains.map((d) => (
-            <div className="row" key={d.info.id} style={{ justifyContent: 'space-between' }}>
-              <span className="row"><Building2 size={16} className="muted" /><span><b>{d.info.name}</b><br /><span className="mono small muted">{d.info.org}/{d.info.repo} · {d.info.branch}</span></span></span>
+          {groupByOrg(studio.domains).flatMap((g) => [...g.functional, ...g.services]).map((d) => (
+            <div className="row" key={d.info.id} style={{ justifyContent: 'space-between', paddingLeft: isTechnical(d) ? 22 : 0 }}>
+              <span className="row grow">{isTechnical(d) ? <Boxes size={15} className="muted" /> : <Building2 size={16} className="muted" />}<span><b>{d.info.name}</b><br /><span className="mono small muted">{d.info.org}/{d.info.repo} · {d.info.branch}</span></span></span>
+              <select className="kind-select" aria-label={`What ${d.info.name} holds`} title="Business knowledge counts in the review figures. Technical knowledge is kept by developers beside the code." value={d.info.kind ?? 'functional'} onChange={(e) => void studio.setKind(d.info.id, e.target.value as BundleKind)}>
+                <option value="functional">Business knowledge</option>
+                <option value="technical">Technical, beside the code</option>
+              </select>
               <button className="icon-btn danger" aria-label={`Disconnect ${d.info.name}`} title="Disconnect (the repository itself is not touched)" onClick={() => void studio.host.removeDomain(d.info.id).then(() => studio.reload())}><Trash2 size={16} /></button>
             </div>
           ))}
-          {!demo && <div className="row"><button className="btn" disabled={working} onClick={() => void run(async () => { await studio.host.createDemo(); await studio.reload(); studio.toast('Sample domains created on this computer.'); })}><Sparkles size={15} />Create three sample domains</button></div>}
+          {!demo && <div className="row"><button className="btn" disabled={working} onClick={() => void run(async () => { await studio.host.createDemo(); await studio.reload(); studio.toast('Sample domains created on this computer.'); })}><Sparkles size={15} />Create the sample domains</button></div>}
         </div>
       </div>
 
       <div className="card">
         <div className="card-head"><span className="label">Find domains on your GitHub</span></div>
-        <p style={{ margin: 0 }} className="muted">The Studio lists the organizations you belong to and looks in each for a repository that holds an OKF knowledge base.</p>
+        <p style={{ margin: 0 }} className="muted">The Studio lists the organizations you belong to. In each it looks for the knowledge base of the domain, and for services that keep their own knowledge beside their code, in <span className="mono">.okf</span>.</p>
         <div className="form-grid">
           <Field label="GitHub address" hint="github.com, or the address of your company's GitHub Enterprise."><input id="connect-instance" type="url" value={instance} onChange={(e) => setInstance(e.target.value)} /></Field>
           <Field label="Access token" hint={demo ? 'Not needed in the preview.' : 'Stored in the Windows Credential Manager of this computer, never in a file.'}><input id="connect-token" type="password" autoComplete="off" disabled={demo} value={token} onChange={(e) => setToken(e.target.value)} placeholder={demo ? 'Preview: sample organizations' : 'Paste a token with read and write access to the repositories'} /></Field>
@@ -74,8 +78,9 @@ export function Connect() {
             {candidates.length === 0 && <Empty title="No knowledge base found">Ask the owner of the domain for the address of its repository and add it below.</Empty>}
             {candidates.map((c) => (
               <div className="queue-item" key={c.repoUrl} style={{ cursor: 'default' }}>
-                <FolderGit2 size={18} className="muted" />
+                {c.kind === 'technical' ? <Boxes size={18} className="muted" /> : <FolderGit2 size={18} className="muted" />}
                 <span className="grow"><b>{c.org}/{c.repo}</b><span>{c.description ?? c.repoUrl}</span></span>
+                <span className="badge outline">{c.kind === 'technical' ? 'Service' : 'Business knowledge'}</span>
                 {c.added ? <span className="badge ok"><Check size={13} />Connected</span> : <button className="btn sm" disabled={working || demo} onClick={() => void add(c.repoUrl)}><Plus size={14} />Connect</button>}
               </div>
             ))}

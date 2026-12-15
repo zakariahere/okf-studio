@@ -2,7 +2,7 @@
 // pending changes, and the current screen. Screens read it through useStudio().
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Change, DomainInfo, Host, PublishRequest, PublishResult, Session } from '../host/types';
+import type { BundleKind, Change, DomainInfo, Host, PublishRequest, PublishResult, Session } from '../host/types';
 import { buildBundle } from '../okf/bundle';
 import { addLogEntries, describeActor, summarizeChange, syncIndex } from '../okf/insight';
 import type { Bundle, Concept } from '../okf/model';
@@ -22,6 +22,27 @@ export interface DomainState {
   bundle: Bundle | null;
   changes: Change[];
   error?: string;
+}
+
+/** A bundle kept beside the code of a service, as opposed to business knowledge. */
+export const isTechnical = (domain: DomainState): boolean => domain.info.kind === 'technical';
+
+/** The bundles of one organization: its business knowledge, then its services. */
+export interface OrgGroup {
+  org: string;
+  functional: DomainState[];
+  services: DomainState[];
+}
+
+export function groupByOrg(domains: DomainState[]): OrgGroup[] {
+  const groups = new Map<string, OrgGroup>();
+  for (const domain of domains) {
+    const key = domain.info.org.toLowerCase();
+    const group = groups.get(key) ?? { org: domain.info.org, functional: [], services: [] };
+    (isTechnical(domain) ? group.services : group.functional).push(domain);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }
 
 export type LinkTarget =
@@ -62,6 +83,7 @@ export interface Studio {
   sync(domainId: string): Promise<void>;
   publish(domainId: string, request: PublishRequest, upkeep: boolean): Promise<PublishResult>;
   saveProfile(name: string, email: string): Promise<void>;
+  setKind(domainId: string, kind: BundleKind): Promise<void>;
 }
 
 const Context = createContext<Studio | null>(null);
@@ -254,6 +276,10 @@ export function StudioProvider({ host, session: initial, children }: { host: Hos
         });
         await refresh(domainId);
         return result;
+      },
+      setKind: async (domainId, kind) => {
+        await guard('Saving', () => host.setDomainKind(domainId, kind));
+        await reload();
       },
       saveProfile: async (name, email) => {
         await guard('Saving your profile', () => host.saveProfile({ name, email, actorId: email.trim().toLowerCase() }));

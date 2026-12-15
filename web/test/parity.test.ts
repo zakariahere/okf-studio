@@ -17,6 +17,7 @@ const available = Boolean(reference && existsSync(reference));
 const bundles = [
   join(import.meta.dir, 'fixtures/messy'),
   join(import.meta.dir, '../../sample/domains/billing'),
+  join(import.meta.dir, '../../sample/domains/billing-invoice-api'),
   join(import.meta.dir, '../../sample/domains/customer360'),
   join(import.meta.dir, '../../sample/domains/risk'),
 ];

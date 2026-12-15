@@ -100,8 +100,8 @@ func remoteRef(t *testing.T, s *Studio, id, branch string) plumbing.Hash {
 
 func TestDemoHasThreeDomainsWithHistory(t *testing.T) {
 	s := newStudio(t)
-	if len(s.cfg.Domains) != 3 {
-		t.Fatalf("domains = %d, want 3", len(s.cfg.Domains))
+	if len(s.cfg.Domains) != 4 {
+		t.Fatalf("domains = %d, want 4", len(s.cfg.Domains))
 	}
 	snap, err := s.Snapshot("billing")
 	if err != nil {
@@ -470,6 +470,7 @@ func TestDiscoverFindsBundlesPerOrganization(t *testing.T) {
 		reply(w, []map[string]any{
 			{"name": "knowledge", "description": "Billing knowledge base", "html_url": "https://github.acme.example/billing/knowledge"},
 			{"name": "billing-api"},
+			{"name": "invoice-api", "html_url": "https://github.acme.example/billing/invoice-api"},
 			{"name": "old-docs", "archived": true},
 		})
 	})
@@ -478,6 +479,10 @@ func TestDiscoverFindsBundlesPerOrganization(t *testing.T) {
 	})
 	mux.HandleFunc("/api/v3/repos/billing/knowledge/contents/index.md", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("---\nokf_version: \"0.3\"\ntitle: Billing\n---\n"))
+	})
+	// A service keeps its bundle beside its code; nothing in its name says so.
+	mux.HandleFunc("/api/v3/repos/billing/invoice-api/contents/.okf/index.md", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("---\nokf_version: \"0.3\"\ntitle: Invoice API\n---\n"))
 	})
 	mux.HandleFunc("/api/v3/repos/hr/docs/contents/index.md", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("# Just a readme\n"))
@@ -489,8 +494,14 @@ func TestDiscoverFindsBundlesPerOrganization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found) != 1 || found[0].Org != "billing" || found[0].Repo != "knowledge" || !found[0].Added {
-		t.Errorf("found = %+v", found)
+	if len(found) != 2 {
+		t.Fatalf("found = %+v", found)
+	}
+	if found[0].Repo != "knowledge" || found[0].Kind != "functional" || !found[0].Added {
+		t.Errorf("the business knowledge comes first: %+v", found[0])
+	}
+	if found[1].Repo != "invoice-api" || found[1].Kind != "technical" || !found[1].Added {
+		t.Errorf("a service bundle in .okf is found and marked technical: %+v", found[1])
 	}
 	if _, err := s.Discover(fake.URL, "wrong"); err == nil {
 		t.Error("a wrong token must be reported")
@@ -505,5 +516,69 @@ func TestFindBundleInSubdirectory(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "index.md"), []byte("---\nokf_version: \"0.3\"\ntitle: X\n---\n"), 0o644)
 	if got := findBundle(root); got != "docs/knowledge" {
 		t.Errorf("findBundle = %q", got)
+	}
+}
+
+func TestTechnicalBundleLivesBesideTheCode(t *testing.T) {
+	s := newStudio(t)
+	const id = "billing-invoice-api"
+	d, err := s.domain(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kindOf(d) != "technical" || d.BundlePath != ".okf" {
+		t.Fatalf("domain = %+v", d)
+	}
+	if functional, _ := s.domain("billing"); kindOf(functional) != "functional" {
+		t.Error("a bundle at the root of its repository is business knowledge")
+	}
+	snap, err := s.Snapshot(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Files) != 11 {
+		t.Errorf("markdown files = %d, want 11", len(snap.Files))
+	}
+	for _, f := range snap.Files {
+		if f.Path == "README.md" || strings.HasPrefix(f.Path, ".okf/") || strings.HasPrefix(f.Path, "src/") {
+			t.Errorf("the snapshot must hold bundle paths only, got %q", f.Path)
+		}
+	}
+	if history, _ := s.History(id, "runbooks/stuck-invoice-batch.md"); len(history) != 1 || history[0].Author != "Marc Weber" {
+		t.Errorf("history = %+v", history)
+	}
+
+	// An edit is published under .okf/ and leaves the code alone.
+	const page = "runbooks/stuck-invoice-batch.md"
+	if err := s.WriteFile(id, page, read(t, s, id, page)+"\nOne more line.\n"); err != nil {
+		t.Fatal(err)
+	}
+	changes, _ := s.Changes(id)
+	if len(changes) != 1 || changes[0].Path != page {
+		t.Fatalf("changes = %+v", changes)
+	}
+	result, err := s.Publish(id, PublishRequest{Message: "Extend the runbook", Mode: "direct", Paths: []string{page}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, _ := git.PlainOpen(d.RepoURL)
+	commit, err := server.CommitObject(plumbing.NewHash(result.Commit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, _ := commit.Stats()
+	if len(stats) != 1 || stats[0].Name != ".okf/"+page {
+		t.Errorf("published files = %+v", stats)
+	}
+
+	// The person can overrule the guess, and the choice is kept.
+	if err := s.SetKind(id, "functional"); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := s.domain(id); kindOf(d) != "functional" {
+		t.Error("the chosen kind was not kept")
+	}
+	if err := s.SetKind(id, "other"); err == nil {
+		t.Error("an unknown kind must be refused")
 	}
 }

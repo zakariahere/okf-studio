@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -16,7 +18,10 @@ type Candidate struct {
 	Repo        string `json:"repo"`
 	RepoURL     string `json:"repoUrl"`
 	Description string `json:"description,omitempty"`
-	Added       bool   `json:"added"`
+	// Kind is "functional" for a knowledge base of its own, "technical" for a
+	// bundle kept beside the code of a service.
+	Kind  string `json:"kind"`
+	Added bool   `json:"added"`
 }
 
 type githubClient struct {
@@ -175,13 +180,30 @@ func (s *Studio) Discover(instance, token string) ([]Candidate, error) {
 				break
 			}
 		}
-		checked := 0
+		// Every repository is asked one question: does it keep a bundle beside
+		// its code, in .okf? Only a repository whose name or topics suggest a
+		// knowledge base is also searched in the other usual places.
+		var live []ghRepo
 		for _, r := range repos {
-			if r.Archived || !looksLikeBundle(r) || checked >= 12 {
-				continue
+			if !r.Archived {
+				live = append(live, r)
 			}
-			checked++
-			if !c.hasBundle(org.Login, r.Name) {
+		}
+		kinds := make([]string, len(live))
+		var wg sync.WaitGroup
+		slots := make(chan struct{}, 8)
+		for i, r := range live {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				slots <- struct{}{}
+				defer func() { <-slots }()
+				kinds[i] = c.bundleKind(org.Login, r.Name, looksLikeBundle(r))
+			}()
+		}
+		wg.Wait()
+		for i, r := range live {
+			if kinds[i] == "" {
 				continue
 			}
 			webURL := r.HTMLURL
@@ -189,22 +211,37 @@ func (s *Studio) Discover(instance, token string) ([]Candidate, error) {
 				webURL = web + "/" + org.Login + "/" + r.Name
 			}
 			out = append(out, Candidate{
-				Org: org.Login, Repo: r.Name, RepoURL: webURL, Description: r.Description,
+				Org: org.Login, Repo: r.Name, RepoURL: webURL, Description: r.Description, Kind: kinds[i],
 				Added: connected[strings.ToLower(webURL)],
 			})
 		}
 	}
+	// Within an organization: the business knowledge first, then the services.
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Org != out[j].Org {
+			return false
+		}
+		return out[i].Kind == kindFunctional && out[j].Kind != kindFunctional
+	})
 	return out, nil
 }
 
-// hasBundle reads index.md at the usual places and looks for okf_version.
-func (c *githubClient) hasBundle(org, repo string) bool {
-	for _, p := range []string{"index.md", ".okf/index.md", "knowledge/index.md", "docs/index.md"} {
+// bundleKind looks for a bundle in a repository and says which kind it is,
+// or returns "" when there is none. It mirrors findBundle: the root first.
+func (c *githubClient) bundleKind(org, repo string, likely bool) string {
+	places := []string{".okf/index.md"}
+	if likely {
+		places = []string{"index.md", ".okf/index.md", "knowledge/index.md", "docs/index.md"}
+	}
+	for _, p := range places {
 		var text string
 		status, err := c.get(fmt.Sprintf("/repos/%s/%s/contents/%s", url.PathEscape(org), url.PathEscape(repo), p), "application/vnd.github.raw+json", &text)
 		if err == nil && status == http.StatusOK && strings.HasPrefix(strings.TrimPrefix(text, "\ufeff"), "---") && okfVersionRE.MatchString(text) {
-			return true
+			if p == "index.md" {
+				return kindFunctional
+			}
+			return kindTechnical
 		}
 	}
-	return false
+	return ""
 }

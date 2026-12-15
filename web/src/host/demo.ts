@@ -3,7 +3,7 @@
 // top, and a publish step that moves the changes into the history.
 
 import catalog from '../../../sample/catalog.json';
-import type { Candidate, Change, Commit, DomainInfo, Host, Profile, PublishRequest, PublishResult, Session, Snapshot, SyncResult } from './types';
+import type { BundleKind, Candidate, Change, Commit, DomainInfo, Host, Profile, PublishRequest, PublishResult, Session, Snapshot, SyncResult } from './types';
 
 const raw = import.meta.glob('../../../sample/domains/**/*', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 
@@ -19,7 +19,7 @@ function seed(): Map<string, DemoDomain> {
   const domains = new Map<string, DemoDomain>();
   for (const d of catalog.domains) {
     domains.set(d.id, {
-      info: { ...d, webUrl: `${catalog.instance}/${d.org}/${d.repo}` },
+      info: { ...d, kind: ('kind' in d ? d.kind : 'functional') as BundleKind, webUrl: `${catalog.instance}/${d.org}/${d.repo}` },
       base: new Map(), work: new Map(), assets: [],
       commits: catalog.history.filter((h) => h.domain === d.id).map((h, i) => ({
         id: `${d.id.slice(0, 3)}${(0xa1c0 + i * 977).toString(16)}0f`, author: h.author, email: h.email, date: h.date, message: h.message,
@@ -67,7 +67,7 @@ export function createDemoHost(): Host {
   return {
     async session(): Promise<Session> {
       return pause({
-        hostKind: 'demo', version: '0.1.0', profile, instanceUrl: catalog.instance,
+        hostKind: 'demo', version: '0.2.0', profile, instanceUrl: catalog.instance,
         people: Object.fromEntries(catalog.people.map((p) => [p.id, p.name])),
       }, 0);
     },
@@ -75,10 +75,12 @@ export function createDemoHost(): Host {
     async domains() { return [...domains.values()].map((d) => d.info); },
     async addDomain() { throw new Error('The preview runs on sample data. Use the desktop app to connect your own repositories.'); },
     async removeDomain(id) { domains.delete(id); },
+    async setDomainKind(id, kind) { get(id).info = { ...get(id).info, kind }; },
     async discover(): Promise<Candidate[]> {
       return pause(catalog.domains.map((d) => ({
         org: d.org, repo: d.repo, repoUrl: `${catalog.instance}/${d.org}/${d.repo}.git`,
-        description: `${d.name} knowledge base`, added: domains.has(d.id),
+        description: 'kind' in d ? `Knowledge of the ${d.name} service, in .okf` : `${d.name} knowledge base`,
+        kind: ('kind' in d ? d.kind : 'functional') as BundleKind, added: domains.has(d.id),
       })), 500);
     },
     async createDemo() { /* The preview is the demo. */ },

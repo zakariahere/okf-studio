@@ -2,6 +2,7 @@
   "instance": "https://github.acme.example",
   "domains": [
     { "id": "billing", "name": "Billing", "org": "billing", "repo": "knowledge", "branch": "main", "owner": "team:finance-ops" },
+    { "id": "billing-invoice-api", "name": "Invoice API", "org": "billing", "repo": "invoice-api", "branch": "main", "owner": "team:billing-engineering", "bundlePath": ".okf", "kind": "technical" },
     { "id": "customer360", "name": "Customer 360", "org": "customer360", "repo": "knowledge", "branch": "main", "owner": "team:crm" },
     { "id": "risk", "name": "Risk & Compliance", "org": "risk", "repo": "knowledge", "branch": "main", "owner": "team:risk-office" }
   ],
@@ -16,6 +17,9 @@
     { "domain": "billing", "date": "2026-11-28T17:12:00Z", "author": "Youssef Benali", "email": "youssef.benali@acme.example", "message": "Draft the refund policy", "paths": ["policies/refund-policy.md", "policies/index.md"] },
     { "domain": "billing", "date": "2026-10-06T15:52:00Z", "author": "Claire Martin", "email": "claire.martin@acme.example", "message": "Review net revenue and revenue recognition", "paths": ["metrics/net-revenue.md", "policies/revenue-recognition.md", "computations/net-revenue-by-month.md"] },
     { "domain": "billing", "date": "2026-06-30T11:10:00Z", "author": "Data Platform", "email": "data-platform@acme.example", "message": "Bootstrap the Billing knowledge base", "paths": [] },
+    { "domain": "billing-invoice-api", "date": "2026-12-10T16:42:00Z", "author": "Youssef Benali", "email": "youssef.benali@acme.example", "message": "Read the refund approval threshold from configuration", "paths": ["api/refund-invoice.md", "log.md"] },
+    { "domain": "billing-invoice-api", "date": "2026-11-24T10:05:00Z", "author": "Marc Weber", "email": "marc.weber@acme.example", "message": "Add the runbook for a stuck invoice batch", "paths": ["runbooks/stuck-invoice-batch.md"] },
+    { "domain": "billing-invoice-api", "date": "2026-11-20T09:05:00Z", "author": "Youssef Benali", "email": "youssef.benali@acme.example", "message": "Generate the knowledge bundle of invoice-api", "paths": [] },
     { "domain": "customer360", "date": "2026-12-08T11:31:00Z", "author": "Ines Dubois", "email": "ines.dubois@acme.example", "message": "Propose the high-value customer segment", "paths": ["segments/high-value-customer.md"] },
     { "domain": "customer360", "date": "2026-11-19T13:21:00Z", "author": "Ines Dubois", "email": "ines.dubois@acme.example", "message": "GDPR erasure: rewrite step 3 after the legal review", "paths": ["playbooks/gdpr-erasure-request.md", "log.md"] },
     { "domain": "customer360", "date": "2026-07-08T10:25:00Z", "author": "Data Platform", "email": "data-platform@acme.example", "message": "Bootstrap the Customer 360 knowledge base", "paths": [] },

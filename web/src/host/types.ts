@@ -25,7 +25,14 @@ export interface DomainInfo {
   owner?: string;
   /** Where the bundle sits inside the repository; empty for the root. */
   bundlePath?: string;
+  /**
+   * functional: the business knowledge of a domain, in a repository of its own.
+   * technical: the knowledge of one service, kept beside its code.
+   */
+  kind?: BundleKind;
 }
+
+export type BundleKind = 'functional' | 'technical';
 
 export interface Snapshot {
   files: BundleFile[];
@@ -77,6 +84,7 @@ export interface Candidate {
   repo: string;
   repoUrl: string;
   description?: string;
+  kind?: BundleKind;
   added: boolean;
 }
 
@@ -95,6 +103,8 @@ export interface Host {
   domains(): Promise<DomainInfo[]>;
   addDomain(request: { repoUrl: string; name?: string; token?: string }): Promise<DomainInfo>;
   removeDomain(id: string): Promise<void>;
+  /** Records whether a bundle is business knowledge or the knowledge of a service. */
+  setDomainKind(id: string, kind: BundleKind): Promise<void>;
   discover(request: { instanceUrl: string; token?: string }): Promise<Candidate[]>;
   createDemo(): Promise<void>;
   snapshot(id: string): Promise<Snapshot>;

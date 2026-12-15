@@ -18,6 +18,8 @@ sources:
 
 One row per invoice. The table holds every invoice since January 2021 and is refreshed every night.[^invoices-schema] Credit notes are separate rows with a negative amount.
 
+The rows come from the [Invoice API](https://github.acme.example/billing/invoice-api/blob/main/.okf/services/invoice-api.md), the service that issues the invoices.
+
 # Schema
 
 | Column | Type | Description |

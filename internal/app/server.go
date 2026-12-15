@@ -137,10 +137,11 @@ type domainInfo struct {
 	Branch     string `json:"branch"`
 	Owner      string `json:"owner,omitempty"`
 	BundlePath string `json:"bundlePath,omitempty"`
+	Kind       string `json:"kind"`
 }
 
 func info(d *Domain) domainInfo {
-	return domainInfo{ID: d.ID, Name: d.Name, Org: d.Org, Repo: d.Repo, WebURL: d.WebURL, Branch: d.Branch, Owner: d.Owner, BundlePath: d.BundlePath}
+	return domainInfo{ID: d.ID, Name: d.Name, Org: d.Org, Repo: d.Repo, WebURL: d.WebURL, Branch: d.Branch, Owner: d.Owner, BundlePath: d.BundlePath, Kind: kindOf(d)}
 }
 
 // people maps the email addresses seen in the history to names, so a review
@@ -222,6 +223,13 @@ func (s *Server) Handler() http.Handler {
 			return nil, err
 		}
 		return info(d), nil
+	}))
+	mux.HandleFunc("PUT /api/domains/{id}", s.api(func(r *http.Request) (any, error) {
+		req, err := decode[struct{ Kind string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, st.SetKind(r.PathValue("id"), req.Kind)
 	}))
 	mux.HandleFunc("DELETE /api/domains/{id}", s.api(func(r *http.Request) (any, error) {
 		return nil, st.RemoveDomain(r.PathValue("id"))

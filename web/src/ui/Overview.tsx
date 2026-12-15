@@ -1,14 +1,14 @@
 // The screens that summarise: all domains at once, one domain, the list of
 // pages of a domain, and search across domains.
 
-import { AlarmClock, ArrowRight, Building2, CircleAlert, GitCompareArrows, Scale, Search, ShieldCheck } from 'lucide-react';
+import { AlarmClock, ArrowRight, Boxes, Building2, CircleAlert, GitCompareArrows, Scale, Search, ShieldCheck } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { Commit } from '../host/types';
 import { ATTENTION_LABEL, attentionOf, healthOf, plainFinding, searchScore, sharedVocabulary, type Attention } from '../okf/insight';
 import type { Concept } from '../okf/model';
 import { dirname } from '../okf/util';
 import { Badges, Empty, HealthBar, Legend, ScoreRing, attentionText, attentionTone, trustView } from './parts';
-import { formatDate, useStudio, type DomainState } from './store';
+import { formatDate, isTechnical, useStudio, type DomainState } from './store';
 import { useEffect } from 'react';
 
 const URGENT: Attention[] = ['overdue', 'changed', 'unreviewed', 'due-soon'];
@@ -36,7 +36,11 @@ function QueueRow({ domain, concept, showDomain }: { domain: DomainState; concep
 
 export function Federation() {
   const { domains, go, now, actorName } = useStudio();
-  const ready = domains.filter((d) => d.bundle);
+  // The figures answer a business question, so they count business knowledge
+  // only. The knowledge of services is listed apart: tools keep it, not people.
+  const ready = domains.filter((d) => d.bundle && !isTechnical(d));
+  const services = domains.filter((d) => d.bundle && isTechnical(d));
+  const servicesOf = (org: string) => services.filter((s) => s.info.org.toLowerCase() === org.toLowerCase());
   const rows = ready.map((d) => ({ domain: d, health: healthOf(d.bundle!) }));
   const total = rows.reduce((acc, r) => ({
     pages: acc.pages + r.health.current, trusted: acc.trusted + r.health.trusted,
@@ -67,7 +71,7 @@ export function Federation() {
         <div>
           <div className="eyebrow">All domains</div>
           <h1 className="title">How far can you trust what is written down?</h1>
-          <p className="lede">Each domain keeps its knowledge in its own organization. This is the state of all of them together: who reviewed what, what is overdue, and where two domains disagree.</p>
+          <p className="lede">Each domain keeps its knowledge in its own organization. This is the state of all of them together: who reviewed what, what is overdue, and where two domains disagree.{services.length > 0 && ' The figures count business knowledge; the knowledge that services keep beside their code is listed below.'}</p>
         </div>
         <ScoreRing score={score} size={92} />
       </div>
@@ -85,7 +89,7 @@ export function Federation() {
         <div className="card-head"><h2 className="section">Domains</h2><Legend /></div>
         <div className="scroll-x">
           <table className="list">
-            <thead><tr><th>Domain</th><th>Owner</th><th>Trust</th><th>Trusted</th><th>Overdue</th><th>Not reviewed</th><th>Drafts</th><th>Problems</th><th>Unpublished</th></tr></thead>
+            <thead><tr><th>Domain</th><th>Owner</th><th>Trust</th><th>Trusted</th><th>Overdue</th><th>Not reviewed</th><th>Drafts</th><th>Problems</th><th>Unpublished</th><th>Services</th></tr></thead>
             <tbody>
               {rows.map(({ domain, health }) => (
                 <tr key={domain.info.id} className="click" onClick={() => go({ view: 'domain', domainId: domain.info.id })}>
@@ -98,15 +102,45 @@ export function Federation() {
                   <td className="num">{health.drafts || ''}</td>
                   <td className="num">{health.problems + health.errors || ''}</td>
                   <td className="num">{domain.changes.length || ''}</td>
+                  <td className="num">{servicesOf(domain.info.org).length || ''}</td>
                 </tr>
               ))}
               {domains.filter((d) => !d.bundle).map((d) => (
-                <tr key={d.info.id}><td><span className="name">{d.info.name}</span></td><td colSpan={8} className="small" style={{ color: 'var(--danger)' }}>{d.error}</td></tr>
+                <tr key={d.info.id}><td><span className="name">{d.info.name}</span></td><td colSpan={9} className="small" style={{ color: 'var(--danger)' }}>{d.error}</td></tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      {services.length > 0 && (
+        <div className="card flush">
+          <div className="card-head"><h2 className="section">Kept beside the code</h2><span className="small muted">Developers and their tools maintain these. They are here to read and to link to.</span></div>
+          <div className="scroll-x">
+            <table className="list">
+              <thead><tr><th>Service</th><th>Domain</th><th>Pages</th><th>Checked automatically</th><th>Reviewed by a person</th><th>Not checked</th><th>Problems</th><th>Unpublished</th></tr></thead>
+              <tbody>
+                {services.map((service) => {
+                  const health = healthOf(service.bundle!);
+                  const parent = ready.find((d) => d.info.org.toLowerCase() === service.info.org.toLowerCase());
+                  return (
+                    <tr key={service.info.id} className="click" onClick={() => go({ view: 'domain', domainId: service.info.id })}>
+                      <td><span className="name"><Boxes size={14} className="muted" style={{ verticalAlign: '-2px', marginRight: 6 }} />{service.info.name}</span><span className="desc mono">{service.info.org}/{service.info.repo}{service.info.bundlePath ? ` · ${service.info.bundlePath}/` : ''}</span></td>
+                      <td className="small">{parent?.info.name ?? service.info.org}</td>
+                      <td className="num">{health.current}</td>
+                      <td className="num">{health.machineConfirmed || ''}</td>
+                      <td className="num">{health.humanReviewed || ''}</td>
+                      <td className="num">{health.unverified || ''}</td>
+                      <td className="num">{health.problems + health.errors || ''}</td>
+                      <td className="num">{service.changes.length || ''}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       <div className="cols even">
         <div className="card flush">
@@ -155,7 +189,7 @@ export function Federation() {
 }
 
 export function DomainHome({ domainId }: { domainId: string }) {
-  const { domain, go, now, host, actorName } = useStudio();
+  const { domain, domains, go, now, host, actorName } = useStudio();
   const state = domain(domainId);
   const [commits, setCommits] = useState<Commit[]>([]);
   useEffect(() => {
@@ -167,6 +201,10 @@ export function DomainHome({ domainId }: { domainId: string }) {
   if (!state.bundle) return <div className="page"><div className="note danger"><CircleAlert size={16} />{state.error}</div></div>;
   const bundle = state.bundle;
   const health = healthOf(bundle);
+  const technical = isTechnical(state);
+  const sameOrg = domains.filter((d) => d.info.id !== domainId && d.info.org.toLowerCase() === state.info.org.toLowerCase());
+  const parent = sameOrg.find((d) => !isTechnical(d));
+  const siblings = sameOrg.filter(isTechnical);
   const queue = bundle.concepts.map((c) => ({ concept: c, rank: urgency(c, now) })).filter((i) => i.rank < 99)
     .sort((a, b) => a.rank - b.rank || (a.concept.staleAtMs ?? Infinity) - (b.concept.staleAtMs ?? Infinity));
   const problems = bundle.findings.filter((f) => f.level !== 'info');
@@ -184,6 +222,17 @@ export function DomainHome({ domainId }: { domainId: string }) {
             {state.info.owner && <><span>·</span>Owned by {actorName(state.info.owner)}</>}
             {bundle.root.okfVersion && <><span>·</span><span className="mono">OKF {bundle.root.okfVersion}</span></>}
           </div>
+          {technical && (
+            <div className="note" style={{ marginTop: 12 }}><Boxes size={16} />
+              <span>Technical knowledge, kept beside the code of this service{state.info.bundlePath ? <> in <span className="mono">{state.info.bundlePath}/</span></> : ''}. Developers and their tools maintain it, so it does not count in the review figures of {parent ? <button className="linklike" onClick={() => go({ view: 'domain', domainId: parent.info.id })}>{parent.info.name}</button> : 'the domain'}.</span>
+            </div>
+          )}
+          {!technical && siblings.length > 0 && (
+            <div className="row small" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+              <span className="muted">Services of this domain</span>
+              {siblings.map((s) => <button key={s.info.id} className="badge outline" onClick={() => go({ view: 'domain', domainId: s.info.id })}><Boxes size={13} />{s.info.name}</button>)}
+            </div>
+          )}
         </div>
         <div className="row"><ScoreRing score={health.score} size={84} /></div>
       </div>

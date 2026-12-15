@@ -1,4 +1,4 @@
-import { Building2, FilePlus2, FileText, LayoutGrid, LoaderCircle, Moon, PenLine, Search, Settings2, Sun } from 'lucide-react';
+import { Boxes, Building2, ChevronDown, ChevronRight, FilePlus2, FileText, LayoutGrid, LoaderCircle, Moon, PenLine, Search, Settings2, Sun } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { healthOf, slugify } from '../okf/insight';
 import { emitKey } from '../okf/frontmatter';
@@ -8,7 +8,7 @@ import { ConceptPage } from './ConceptPage';
 import { Connect } from './Connect';
 import { Browse, DomainHome, Federation, SearchResults } from './Overview';
 import { Field, Mark, Modal, Signature, Toasts } from './parts';
-import { useStudio } from './store';
+import { groupByOrg, isTechnical, useStudio, type DomainState } from './store';
 
 function Screen() {
   const { route } = useStudio();
@@ -30,6 +30,31 @@ export function App() {
   const [creating, setCreating] = useState<string | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark' | null>(null);
   const activeDomain = 'domainId' in route ? route.domainId : null;
+  // Services stay folded under their domain until someone asks for them.
+  const [openOrgs, setOpenOrgs] = useState<Set<string>>(new Set());
+  const toggleOrg = (org: string) => setOpenOrgs((set) => { const next = new Set(set); if (!next.delete(org)) next.add(org); return next; });
+
+  const railItem = (d: DomainState) => {
+    const health = d.bundle ? healthOf(d.bundle) : null;
+    const open = activeDomain === d.info.id;
+    const service = isTechnical(d);
+    return (
+      <div key={d.info.id}>
+        <button className={`rail-item ${service ? 'service' : ''} ${open && route.view === 'domain' ? 'active' : ''}`} onClick={() => go({ view: 'domain', domainId: d.info.id })}>
+          {service ? <Boxes size={15} /> : <Building2 size={17} />}
+          <span className="grow">{d.info.name}<span className="org">{d.info.org}/{d.info.repo}</span></span>
+          {d.changes.length > 0 ? <span className="count" title="Unpublished changes">{d.changes.length}</span> : health && !service && <span className="score">{health.score}%</span>}
+        </button>
+        {open && (
+          <div className="rail-sub">
+            <button className={`rail-item ${route.view === 'browse' || route.view === 'page' ? 'active' : ''}`} onClick={() => go({ view: 'browse', domainId: d.info.id })}><FileText size={15} /><span className="grow">Pages</span></button>
+            <button className={`rail-item ${route.view === 'changes' ? 'active' : ''}`} onClick={() => go({ view: 'changes', domainId: d.info.id })}><PenLine size={15} /><span className="grow">Changes</span>{d.changes.length > 0 && <span className="count">{d.changes.length}</span>}</button>
+            <button className="rail-item" onClick={() => setCreating(d.info.id)}><FilePlus2 size={15} /><span className="grow">New page</span></button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   useEffect(() => {
     if (theme) document.documentElement.dataset.theme = theme;
@@ -53,23 +78,21 @@ export function App() {
         </div>
         <div className="rail-group">
           <div className="rail-label">Domains</div>
-          {domains.map((d) => {
-            const health = d.bundle ? healthOf(d.bundle) : null;
-            const open = activeDomain === d.info.id;
+          {groupByOrg(domains).map((group) => {
+            const pending = group.services.reduce((n, d) => n + d.changes.length, 0);
+            const shown = group.functional.length === 0 || openOrgs.has(group.org) || group.services.some((d) => d.info.id === activeDomain);
             return (
-              <div key={d.info.id}>
-                <button className={`rail-item ${open && route.view === 'domain' ? 'active' : ''}`} onClick={() => go({ view: 'domain', domainId: d.info.id })}>
-                  <Building2 size={17} />
-                  <span className="grow">{d.info.name}<span className="org">{d.info.org}/{d.info.repo}</span></span>
-                  {d.changes.length > 0 ? <span className="count" title="Unpublished changes">{d.changes.length}</span> : health && <span className="score">{health.score}%</span>}
-                </button>
-                {open && (
-                  <div className="rail-sub">
-                    <button className={`rail-item ${route.view === 'browse' || route.view === 'page' ? 'active' : ''}`} onClick={() => go({ view: 'browse', domainId: d.info.id })}><FileText size={15} /><span className="grow">Pages</span></button>
-                    <button className={`rail-item ${route.view === 'changes' ? 'active' : ''}`} onClick={() => go({ view: 'changes', domainId: d.info.id })}><PenLine size={15} /><span className="grow">Changes</span>{d.changes.length > 0 && <span className="count">{d.changes.length}</span>}</button>
-                    <button className="rail-item" onClick={() => setCreating(d.info.id)}><FilePlus2 size={15} /><span className="grow">New page</span></button>
-                  </div>
+              <div key={group.org} className="rail-org">
+                {group.functional.length === 0 && <div className="rail-orgname">{group.org}</div>}
+                {group.functional.map(railItem)}
+                {group.services.length > 0 && group.functional.length > 0 && (
+                  <button className="rail-item fold" aria-expanded={shown} onClick={() => toggleOrg(group.org)}>
+                    {shown ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    <span className="grow">{group.services.length} {group.services.length === 1 ? 'service' : 'services'}</span>
+                    {pending > 0 && !shown && <span className="count" title="Unpublished changes">{pending}</span>}
+                  </button>
                 )}
+                {shown && group.services.length > 0 && <div className="rail-services">{group.services.map(railItem)}</div>}
               </div>
             );
           })}
